@@ -11,10 +11,10 @@ function read() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY)) || {};
     return { lessons: {}, vocab: {}, srs: {}, plan: null, kana: {},
-             exam: null, packs: {}, papers: [], ...s };
+             exam: null, packs: {}, papers: [], skills: {}, ...s };
   } catch {
     return { lessons: {}, vocab: {}, srs: {}, plan: null, kana: {},
-             exam: null, packs: {}, papers: [] };
+             exam: null, packs: {}, papers: [], skills: {} };
   }
 }
 
@@ -55,6 +55,34 @@ export function recordAnswer(vocabId, correct, affectSchedule = true) {
   s.vocab[vocabId] = v;
   if (affectSchedule) s.srs[vocabId] = schedule(s.srs[vocabId], correct);
   write(s);
+}
+
+/** 單字的作答統計：id → { seen, correct }。練習時用來找出常錯的字。 */
+export function getVocabStats() {
+  return read().vocab;
+}
+
+// ── 文法點的作答統計 ──────────────────────────────────────
+// 單字答錯有 vocabId 可以記，文法題本來 vocabId 是 null，等於完全沒留紀錄——
+// 「我哪個文法常錯」就永遠答不出來。這裡給每種文法題一個 skillId：
+//   particle:に   助詞填空，按答案那個助詞分
+//   form:te:g1    活用題，按形態＋動詞類別分（I 類的て形跟 II 類的難度差很多）
+//   order:L12     排列組句，按課分（一課就是一個句型）
+//   group         判斷動詞類別
+// 這樣「に 跟 で 老是搞混」「I 類的て形不熟」才會變成看得到的東西。
+export function recordSkill(skillId, correct) {
+  if (!skillId) return;
+  const s = read();
+  s.skills = s.skills || {};
+  const v = s.skills[skillId] || { seen: 0, correct: 0 };
+  v.seen += 1;
+  if (correct) v.correct += 1;
+  s.skills[skillId] = v;
+  write(s);
+}
+
+export function getSkillStats() {
+  return read().skills || {};
 }
 
 // ── 間隔複習 ──────────────────────────────────────────────

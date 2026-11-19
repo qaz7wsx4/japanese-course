@@ -51,6 +51,122 @@ export function buildQuiz(lesson, tokenizer) {
   return shuffle(questions);
 }
 
+// ── 弱點排序 ──────────────────────────────────────────────
+// 「常錯的下次多練幾次」要先定義「常錯」。只看錯誤率不行：1/1 錯一次是 100%，
+// 但一次什麼都說明不了。所以排序分三層，層內才比分數：
+//   第 0 層 錯過的      → 先按錯幾次，再按錯誤率。錯得多又錯得兇的排最前面
+//   第 1 層 沒練過的    → 沒資料，但總得練到，排中間
+//   第 2 層 練過都對的  → 按練過幾次由少到多，熟的自然沉到最後
+export function weaknessOrder(items, idOf, stats) {
+  return [...items]
+    .map((item) => {
+      const st = stats[idOf(item)] || { seen: 0, correct: 0 };
+      const wrong = Math.max(0, st.seen - st.correct);
+      const tier = wrong > 0 ? 0 : (st.seen === 0 ? 1 : 2);
+      // 第 0 層分數越大越前面；第 2 層用 -seen，練得少的先來
+      const score = tier === 0 ? wrong + wrong / st.seen : -st.seen;
+      return { item, st, wrong, tier, score, r: Math.random() };
+    })
+    .sort((a, b) => a.tier - b.tier || b.score - a.score || a.r - b.r);
+}
+
+/** 錯得越多問越多次，但最多三次——同一個字問四次只會讓人煩，不會記得更牢 */
+const repsFor = (wrong) => (wrong >= 4 ? 3 : wrong >= 2 ? 2 : 1);
+
+// 只有最弱的前幾個才重複問。不設上限的話，25 題會被 8～13 個字吃光，
+// 其他學過的字整輪都碰不到——那不是加強弱點，是把練習範圍縮掉了。
+const BOOST_LIMIT = 8;
+
+/**
+ * 單字練習：只出單字題，常錯的字排前面而且會被問好幾次。
+ * @param {object[]} words 可以出題的字（已學過的課程單字＋已完成的單字包）
+ * @param {Record<string,{seen:number,correct:number}>} stats 單字作答統計
+ * @param {number} count 題數
+ */
+export function buildVocabPractice(words, stats, count = 25) {
+  if (words.length < 4) return [];
+  const kinds = [readingQ, kana2kanjiQ, kana2zhQ, zh2kanaQ];
+  const ranked = weaknessOrder(words, (v) => v.id, stats);
+  const out = [];
+  const used = new Set();
+
+  // 先照弱點順序發題，最弱的前幾個一次發多題（不同問法）
+  for (const [rank, { item: v, wrong }] of ranked.entries()) {
+    if (out.length >= count) break;
+    const reps = Math.min(rank < BOOST_LIMIT ? repsFor(wrong) : 1, count - out.length);
+    const order = shuffle(kinds);
+    for (let i = 0; i < reps; i++) {
+      const q = order[i % order.length](v, words);
+      if (!q) continue;
+      const key = v.id + '/' + q.type;
+      if (used.has(key)) continue;
+      used.add(key);
+      q.weak = wrong > 0;             // 作答頁標一下「這題你之前錯過」
+      out.push(q);
+    }
+  }
+  return shuffle(out).slice(0, count);
+}
+
+/**
+ * 文法練習：助詞、排列組句、活用，常錯的文法點排前面。
+ * 活用只出課程教過的形態——還沒上到的課不該在練習裡冒出來。
+ * @param {object[]} lessons 已通過的課
+ * @param {Record<string,{seen:number,correct:number}>} skillStats 文法點作答統計
+ */
+export function buildGrammarPractice(lessons, tokenizer, skillStats, count = 25) {
+  if (!lessons.length) return [];
+  const maxLesson = Math.max(...lessons.map((l) => l.id));
+  const pool = vocabUpTo(maxLesson);
+  const taughtForms = [...new Set(lessons.map((l) => l.drill).filter((d) => d && d !== 'group'))];
+
+  // 先把所有可能的題目都生出來，再按弱點挑——不先生出來就沒辦法知道
+  // 哪些文法點有題可出
+  const cands = [];
+  for (const L of lessons) {
+    cands.push(...particleQuestions(L, tokenizer, 4));
+    cands.push(...orderQuestions(L, tokenizer, 2));
+  }
+  const verbs = pool.filter((v) => v.group);
+  if (verbs.length >= 4) {
+    for (const form of taughtForms) {
+      cands.push(...drillQuestions({ drill: form, grammar: [] }, pool, 6));
+    }
+    if (lessons.some((l) => l.drill === 'group')) {
+      cands.push(...drillQuestions({ drill: 'group', grammar: [] }, pool, 4));
+    }
+  }
+  if (!cands.length) return [];
+
+  // 同一個文法點最多四題：に 錯很多次也不該讓整輪二十五題都是 に
+  const MAX_PER_SKILL = 4;
+  const ranked = weaknessOrder(cands, (q) => q.skillId || q.type, skillStats);
+  const perSkill = new Map();
+  const out = [];
+  for (const { item: q, wrong } of ranked) {
+    if (out.length >= count) break;
+    const k = q.skillId || q.type;
+    const n = perSkill.get(k) || 0;
+    if (n >= MAX_PER_SKILL) continue;
+    perSkill.set(k, n + 1);
+    q.weak = wrong > 0;
+    out.push(q);
+  }
+  return shuffle(out);
+}
+
+/**
+ * 常錯清單，給練習卡顯示。
+ * @returns {{id:string,label:string,wrong:number,seen:number}[]} 最多 n 筆
+ */
+export function topMistakes(entries, n = 3) {
+  return entries
+    .map(({ id, label, st }) => ({ id, label, wrong: Math.max(0, st.seen - st.correct), seen: st.seen }))
+    .filter((x) => x.wrong > 0)
+    .sort((a, b) => b.wrong - a.wrong || b.wrong / b.seen - a.wrong / a.seen)
+    .slice(0, n);
+}
+
 /**
  * 產生一份主題單字包的練習。
  * 干擾選項只從同一個包裡挑——同主題的詞（爸爸／媽媽／哥哥）才有鑑別力，
@@ -99,6 +215,7 @@ function packDrillQuestions(words, want) {
     const opts = shuffle([correct, ...wrongs]);
     out.push({
       type: 'drill-' + form, title: `把它變成${FORM_LABEL[form]}`,
+      skillId: `form:${form}:g${v.group}`,
       promptJp: v.kanji || v.kana, choices: opts, answer: opts.indexOf(correct),
       choiceKind: 'kanji', vocabId: null,      // 活用答錯不代表忘了單字，不動複習排程
     });
@@ -113,10 +230,11 @@ function packDrillQuestions(words, want) {
  * @param {object[]} extraPool 額外的干擾選項來源（已完成的主題單字包）。
  *        包裡的字不在課程單字表裡，不加進來的話，「おかあさん」的干擾項
  *        只能從課程單字挑，同主題的詞（おとうさん／おにいさん）反而選不到。
+ * @param {number} maxWords 一次最多幾個字。到期複習用 20（寧可明天再來），
+ *        自由練習用 25（想練多少是自己的事，不影響排程）。
  */
-export function buildReview(dueIds, passedLessons, tokenizer, extraPool = []) {
-  const MAX_WORDS = 20;                       // 一次不要太多，寧可明天再來
-  const words = dueIds.slice(0, MAX_WORDS).map(getVocab).filter(Boolean);
+export function buildReview(dueIds, passedLessons, tokenizer, extraPool = [], maxWords = 20) {
+  const words = dueIds.slice(0, maxWords).map(getVocab).filter(Boolean);
   if (!words.length) return [];
 
   const maxLesson = Math.max(...passedLessons.map((l) => l.id), 1);
@@ -301,7 +419,7 @@ function drillQuestions(lesson, pool, want) {
     const shown = v.kanji || v.kana;
     if (lesson.drill === 'group') {
       out.push({
-        type: 'drill-group', title: '這個動詞是哪一類？',
+        type: 'drill-group', skillId: 'group', title: '這個動詞是哪一類？',
         promptJp: shown, choices: [1, 2, 3].map((g) => GROUP_LABEL[g]), answer: v.group - 1,
         choiceKind: 'text', vocabId: null,
       });
@@ -313,7 +431,8 @@ function drillQuestions(lesson, pool, want) {
     if (wrongs.length < 3) continue;
     const opts = shuffle([correct, ...wrongs]);
     out.push({
-      type: 'drill-' + form, title: `把它變成${FORM_LABEL[form]}`,
+      type: 'drill-' + form, skillId: `form:${form}:g${v.group}`,
+      title: `把它變成${FORM_LABEL[form]}`,
       promptJp: shown, choices: opts, answer: opts.indexOf(correct),
       choiceKind: 'kanji', vocabId: null,        // 活用對錯不代表忘了單字，不動複習排程
     });
@@ -341,6 +460,7 @@ function particleQuestions(lesson, tokenizer, want) {
 
     out.push({
       type: 'particle',
+      skillId: `particle:${answerParticle}`,
       title: '填入正確的助詞',
       // 用 ○ 當空格，避免底線在日文字體裡對不齊
       jp: toks.map((t, i) => (i === spot.i ? '○' : t.surface)).join(''),
@@ -369,6 +489,7 @@ function orderQuestions(lesson, tokenizer, want) {
 
     out.push({
       type: 'order',
+      skillId: `order:L${lesson.id}`,
       title: '把句子排成正確的順序',
       zh: ex.zh,
       // 帶整個 token 而不只是字串：詞塊要用「在句子裡」的讀音來畫，

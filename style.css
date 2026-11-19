@@ -735,3 +735,29 @@ body.hide-kana .pw-kana { visibility: hidden; }
 .pb-fill { height: 100%; background: var(--accent); }
 .paper-bar-row.weak .pb-fill { background: var(--pos-verb); }
 .paper-bar-row.weak .pb-name { color: var(--pos-verb); font-weight: 600; }
+
+/* ── 練習（單字／文法／混合）── */
+.practice-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--pos-noun);
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 18px;
+}
+.practice-title { font-size: 16px; font-weight: 600; margin-bottom: 4px; }
+.practice-sub { font-size: 13px; color: var(--muted); line-height: 1.7; }
+.practice-btns { display: flex; gap: 8px; margin-top: 12px; }
+.practice-btns button { flex: 1; min-height: 46px; font-size: 15px; }
+
+.weak-box {
+  margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);
+}
+.weak-row { display: flex; gap: 8px; font-size: 12px; line-height: 1.7; margin-bottom: 2px; }
+.weak-label { flex: 0 0 5.5em; color: var(--muted); }
+.weak-items { flex: 1; color: var(--pos-verb); }
+
+.quiz-weak {
+  font-size: 12px; color: var(--pos-verb);
+  margin: -2px 0 10px;
+}

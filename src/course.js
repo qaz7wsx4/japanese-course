@@ -7,13 +7,15 @@ import { getLessonState, recordAttempt, recordAnswer, isUnlocked, PASS_SCORE,
          getKanaState, recordKanaAttempt,
          getExamResult, saveExamResult,
          getPackState, recordPackAttempt,
-         getPapers, addPaperResult, removePaperResult } from './progress.js?v=DEV';
+         getPapers, addPaperResult, removePaperResult,
+         recordSkill, getSkillStats, getVocabStats } from './progress.js?v=DEV';
 import { loadKana, getKanaSections, getKanaSection, buildKanaQuiz } from './kana.js?v=DEV';
-import { conjugate } from './conjugate.js?v=DEV';
+import { conjugate, FORM_LABEL, GROUP_LABEL } from './conjugate.js?v=DEV';
 import { initSpeech, speak, stopSpeaking, speechAvailable, missingVoiceHelp } from './speech.js?v=DEV';
 import { loadExamData, buildExam, scoreExam, reviewRecord, SCORING, SECTIONS } from './exam.js?v=DEV';
 import { PHASES, TOTAL_LESSONS, computePace, upcomingExamDates, localDate } from './plan.js?v=DEV';
-import { buildQuiz, buildReview, buildListeningQuiz, buildPackQuiz } from './practice.js?v=DEV';
+import { buildQuiz, buildReview, buildListeningQuiz, buildPackQuiz,
+         buildVocabPractice, buildGrammarPractice, topMistakes } from './practice.js?v=DEV';
 import { loadPacks, getPacks, getPack } from './packs.js?v=DEV';
 import { PAPER, partKey, scorePaper } from './paper.js?v=DEV';
 
@@ -70,6 +72,7 @@ function renderHome() {
 
   renderPlanCard();
   renderReviewCard(lessons);
+  renderPracticeCard(lessons);
   renderPackCard();
   renderKanaCard();
   renderListeningCard(lessons);
@@ -1257,10 +1260,6 @@ function renderReviewCard(lessons) {
       sum.nextDue ? `下一批 ${sum.nextDue.slice(5).replace('-', '/')} 回來。已納入 ${sum.enrolled} 個單字，${sum.mastered} 個已經很熟。`
                   : `已納入 ${sum.enrolled} 個單字`));
   }
-  // 自由練習隨時可用：從所有學過的字出題，不影響排程，想練幾次都行
-  const free = node('button', (sum.due ? 'ghost' : 'primary') + ' wide', '自由練習');
-  free.addEventListener('click', () => startFreePractice(lessons));
-  card.appendChild(free);
   el.view.appendChild(card);
 }
 
@@ -1291,6 +1290,8 @@ function runQuiz({ title, questions, onBack, onFinish, affectSchedule = true }) 
     el.view.appendChild(node('div', 'quiz-count', `${index + 1} / ${questions.length}`));
 
     el.view.appendChild(node('div', 'quiz-title' + (q.isReview ? ' review' : ''), q.title));
+    // 標出來比較有感：知道這題以前栽過，注意力會不一樣
+    if (q.weak) el.view.appendChild(node('div', 'quiz-weak', '這題你以前錯過'));
     if (q.jp) el.view.appendChild(jp(q.jp, 'quiz-jp'));                 // 句子：斷詞＋標假名
     if (q.promptJp) el.view.appendChild(jp(q.promptJp, 'quiz-jp'));     // 活用題：動詞ます形，標假名
     if (q.prompt) el.view.appendChild(jpPlain(q.prompt, 'quiz-prompt')); // 單字：不標假名
@@ -1304,6 +1305,7 @@ function runQuiz({ title, questions, onBack, onFinish, affectSchedule = true }) 
   function onAnswered(ok, q) {
     if (ok) correctCount++;
     recordAnswer(q.vocabId, ok, affectSchedule);
+    recordSkill(q.skillId, ok);        // 文法題沒有 vocabId，錯誤率記在 skillId 上
     // 聽力題答完才揭曉文字——答題當下看到就不是聽力了
     if (q.revealJp) {
       const box = node('div', 'listen-reveal');
@@ -1355,27 +1357,143 @@ function startQuiz(lesson) {
   });
 }
 
-// ── 自由練習：不看到期日，不動排程 ──────────────────────
-function startFreePractice(lessons) {
+// ── 練習（三種）────────────────────────────────────────────
+// 都不影響複習排程，想練幾次都行。差別在出題範圍：
+//   單字練習 只出單字題、文法練習 只出助詞／排列／活用、自由練習 兩種混著出。
+// 三種都會把答錯的記下來，下一輪常錯的排前面、而且問不只一次。
+
+const PRACTICE_COUNT = 25;
+
+/** skillId → 看得懂的名字 */
+function skillLabel(id) {
+  const [kind, a, b] = id.split(':');
+  if (kind === 'particle') return `助詞「${a}」`;
+  if (kind === 'form') return `${FORM_LABEL[a] || a}（${GROUP_LABEL[b?.slice(1)] || b}動詞）`;
+  if (kind === 'order') return `第 ${a.slice(1)} 課的句型`;
+  if (kind === 'group') return '動詞分類';
+  return id;
+}
+
+/**
+ * 標出「這題以前錯過」。三種練習統一在這裡算，省得各個產生器各做一套。
+ * 單字題看 vocabId 的統計，文法題看 skillId 的。
+ */
+function markWeak(questions) {
+  const vStats = getVocabStats();
+  const sStats = getSkillStats();
+  const wrongOf = (st) => (st ? Math.max(0, st.seen - st.correct) : 0);
+  for (const q of questions) {
+    q.weak = wrongOf(vStats[q.vocabId]) > 0 || wrongOf(sStats[q.skillId]) > 0;
+  }
+}
+
+/** 練習可以出題的字：學過的課程單字 ＋ 已完成的單字包 */
+function practiceWords(lessons) {
   const passed = lessons.filter((l) => getLessonState(l.id).done);
-  const questions = buildReview(getEnrolledVocabIds(), passed, tokenizer, donePackWords());
-  if (!questions.length) return renderHome();
+  if (!passed.length) return [];
+  const maxLesson = Math.max(...passed.map((l) => l.id));
+  return [...vocabUpTo(maxLesson), ...donePackWords()];
+}
+
+function renderPracticeCard(lessons) {
+  const words = practiceWords(lessons);
+  if (!words.length) return;                  // 一課都沒過，沒有題庫
+
+  const card = node('div', 'practice-card');
+  card.appendChild(node('div', 'practice-title', '練習'));
+  card.appendChild(node('div', 'practice-sub',
+    `一輪 ${PRACTICE_COUNT} 題，不影響複習排程。答錯的會記下來，下一輪排前面而且問不只一次。`));
+
+  // 常錯清單：讓「我哪裡弱」變成看得到的東西，而不是只在心裡猜
+  const vStats = getVocabStats();
+  const wordMiss = topMistakes(
+    words.filter((v) => vStats[v.id]).map((v) => ({ id: v.id, label: wordForm(v), st: vStats[v.id] })), 3);
+  const sStats = getSkillStats();
+  const skillMiss = topMistakes(
+    Object.entries(sStats).map(([id, st]) => ({ id, label: skillLabel(id), st })), 3);
+
+  if (wordMiss.length || skillMiss.length) {
+    const box = node('div', 'weak-box');
+    const line = (title, list) => {
+      if (!list.length) return;
+      const row = node('div', 'weak-row');
+      row.appendChild(node('span', 'weak-label', title));
+      row.appendChild(node('span', 'weak-items',
+        list.map((x) => `${x.label}（錯 ${x.wrong}／${x.seen}）`).join('、')));
+      box.appendChild(row);
+    };
+    line('常錯的字', wordMiss);
+    line('常錯的文法', skillMiss);
+    card.appendChild(box);
+  }
+
+  const row = node('div', 'practice-btns');
+  const btn = (text, fn, cls = 'primary') => {
+    const b = node('button', cls, text);
+    b.addEventListener('click', fn);
+    row.appendChild(b);
+  };
+  btn('單字', () => startPractice('vocab', lessons));
+  btn('文法', () => startPractice('grammar', lessons));
+  btn('自由', () => startPractice('mixed', lessons), 'ghost');
+  card.appendChild(row);
+  el.view.appendChild(card);
+}
+
+const PRACTICE_KINDS = {
+  vocab:   { title: '單字練習', note: '只出單字題：漢字読み、表記、看中文想日文、看日文想中文。' },
+  grammar: { title: '文法練習', note: '只出文法題：助詞填空、排列組句、動詞活用。' },
+  mixed:   { title: '自由練習', note: '單字與句型混著出，從學過的所有東西裡抽。' },
+};
+
+function startPractice(kind, lessons) {
+  const passed = lessons.filter((l) => getLessonState(l.id).done);
+  const words = practiceWords(lessons);
+  let questions = [];
+
+  if (kind === 'vocab') {
+    questions = buildVocabPractice(words, getVocabStats(), PRACTICE_COUNT);
+  } else if (kind === 'grammar') {
+    questions = buildGrammarPractice(passed, tokenizer, getSkillStats(), PRACTICE_COUNT);
+  } else {
+    questions = buildReview(getEnrolledVocabIds(), passed, tokenizer,
+                            donePackWords(), PRACTICE_COUNT).slice(0, PRACTICE_COUNT);
+  }
+  markWeak(questions);          // 自由練習走的是複習的產生器，weak 要自己補上
+  if (!questions.length) {
+    setView(PRACTICE_KINDS[kind].title, renderHome);
+    el.view.appendChild(node('p', 'result-msg',
+      kind === 'grammar' ? '還沒有文法題可以出——文法題要從上過的課的例句生成。'
+                         : '還沒有題目可以出。'));
+    const home = node('button', 'ghost wide', '回首頁');
+    home.addEventListener('click', renderHome);
+    el.view.appendChild(home);
+    return;
+  }
+
+  const meta = PRACTICE_KINDS[kind];
+  const weakCount = questions.filter((q) => q.weak).length;
 
   runQuiz({
-    title: '自由練習',
+    title: meta.title,
     questions,
-    affectSchedule: false,
+    affectSchedule: false,            // 練習不動排程，複習才動
     onBack: renderHome,
     onFinish(correctCount, total) {
       const pct = Math.round((correctCount / total) * 100);
-      setView('自由練習 · 完成', renderHome);
+      setView(`${meta.title} · 完成`, renderHome);
       el.view.appendChild(node('div', 'result-pct', `${pct}%`));
       el.view.appendChild(node('div', 'result-detail', `答對 ${correctCount} / ${total} 題`));
-      el.view.appendChild(node('p', 'result-msg', '自由練習不影響複習排程，想練幾次都可以。'));
+      el.view.appendChild(node('p', 'result-msg',
+        `這一輪有 ${weakCount} 題是你以前錯過的。剛才答錯的已經記下來，下一輪會排前面。`));
 
-      const again = node('button', 'primary wide', '再練一次');
-      again.addEventListener('click', () => startFreePractice(lessons));
+      const again = node('button', 'primary wide', '再練一輪');
+      again.addEventListener('click', () => startPractice(kind, lessons));
       el.view.appendChild(again);
+      const other = node('button', 'ghost wide',
+        kind === 'vocab' ? '換文法練習' : '換單字練習');
+      other.addEventListener('click', () => startPractice(kind === 'vocab' ? 'grammar' : 'vocab', lessons));
+      el.view.appendChild(other);
       const home = node('button', 'ghost wide', '回課程列表');
       home.addEventListener('click', renderHome);
       el.view.appendChild(home);
