@@ -761,3 +761,25 @@ body.hide-kana .pw-kana { visibility: hidden; }
   font-size: 12px; color: var(--pos-verb);
   margin: -2px 0 10px;
 }
+
+/* 錯題 → 回哪幾課複習 */
+.review-to {
+  margin: 18px 0 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.review-to-label { font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+.review-to-list { display: flex; flex-direction: column; gap: 8px; }
+.review-to-item {
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  cursor: pointer;
+}
+.review-to-item:hover { border-color: var(--accent); color: var(--accent); }

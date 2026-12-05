@@ -1,6 +1,6 @@
 import { loadTokenizer, analyze, registerWords } from './tokenizer.js?v=DEV';
 import { renderLines, renderToken } from './render.js?v=DEV';
-import { loadCurriculum, getLessons, getLesson, wordForm, vocabUpTo } from './curriculum.js?v=DEV';
+import { loadCurriculum, getLessons, getLesson, getVocab, wordForm, vocabUpTo } from './curriculum.js?v=DEV';
 import { getLessonState, recordAttempt, recordAnswer, isUnlocked, PASS_SCORE,
          enrollVocab, getDueVocabIds, getEnrolledVocabIds, getReviewSummary,
          getPlan, setPlan, clearPlan, countLessonsDone,
@@ -15,7 +15,8 @@ import { initSpeech, speak, stopSpeaking, speechAvailable, missingVoiceHelp } fr
 import { loadExamData, buildExam, scoreExam, reviewRecord, SCORING, SECTIONS } from './exam.js?v=DEV';
 import { PHASES, TOTAL_LESSONS, computePace, upcomingExamDates, localDate } from './plan.js?v=DEV';
 import { buildQuiz, buildReview, buildListeningQuiz, buildPackQuiz,
-         buildVocabPractice, buildGrammarPractice, topMistakes } from './practice.js?v=DEV';
+         buildVocabPractice, buildGrammarPractice, topMistakes,
+         lessonForSkill } from './practice.js?v=DEV';
 import { loadPacks, getPacks, getPack } from './packs.js?v=DEV';
 import { PAPER, partKey, scorePaper } from './paper.js?v=DEV';
 
@@ -1003,12 +1004,14 @@ function startExamWordDrill(rec, wordIds) {
     title: '總考錯題 · 單字',
     questions,
     onBack: () => renderExamReview(rec, renderHome),
-    onFinish(correctCount, total) {
+    onFinish(correctCount, total, missed) {
       const pct = Math.round((correctCount / total) * 100);
       setView('總考錯題 · 完成', renderHome);
       el.view.appendChild(node('div', 'result-pct', `${pct}%`));
       el.view.appendChild(node('div', 'result-detail', `答對 ${correctCount} / ${total} 題`));
       el.view.appendChild(node('p', 'result-msg', '這一輪算正式複習，答錯的字很快會再回來。'));
+      const back = reviewLessonsBlock(missed);
+      if (back) el.view.appendChild(back);
       const again = node('button', 'ghost wide', '回錯題檢討');
       again.addEventListener('click', () => renderExamReview(rec, renderHome));
       el.view.appendChild(again);
@@ -1269,15 +1272,17 @@ function renderReviewCard(lessons) {
  * @param {string} opts.title 頂欄標題
  * @param {Array} opts.questions
  * @param {Function} opts.onBack 中途按返回要去哪
- * @param {Function} opts.onFinish (correctCount, total) → 負責畫結果頁
+ * @param {Function} opts.onFinish (correctCount, total, missed) → 負責畫結果頁
+ *        missed 是這一輪答錯的題目，結果頁要用它指出該回哪幾課複習
  * @param {boolean} [opts.affectSchedule=true] 自由練習傳 false
  */
 function runQuiz({ title, questions, onBack, onFinish, affectSchedule = true }) {
   let index = 0;
   let correctCount = 0;
+  const missed = [];                  // 答錯的題目，結果頁拿來算「回去看哪幾課」
 
   function showQuestion() {
-    if (index >= questions.length) return onFinish(correctCount, questions.length);
+    if (index >= questions.length) return onFinish(correctCount, questions.length, missed);
 
     const q = questions[index];
     setView(title, onBack);
@@ -1304,6 +1309,7 @@ function runQuiz({ title, questions, onBack, onFinish, affectSchedule = true }) 
 
   function onAnswered(ok, q) {
     if (ok) correctCount++;
+    else missed.push(q);
     recordAnswer(q.vocabId, ok, affectSchedule);
     recordSkill(q.skillId, ok);        // 文法題沒有 vocabId，錯誤率記在 skillId 上
     // 聽力題答完才揭曉文字——答題當下看到就不是聽力了
@@ -1395,6 +1401,41 @@ function practiceWords(lessons) {
   return [...vocabUpTo(maxLesson), ...donePackWords()];
 }
 
+// ── 錯題 → 回哪幾課複習 ──────────────────────────────────
+// 只給分數和「你助詞常錯」，剩下的找課還是得自己翻。
+// 這裡把這一輪錯的題目歸到課，錯最多的排前面，按了直接跳進那一課。
+function reviewLessonsBlock(missed) {
+  const count = new Map();
+  for (const q of missed) {
+    const id = q.lesson
+      || lessonForSkill(q.skillId)
+      || (q.vocabId ? getVocab(q.vocabId)?.lesson : null);
+    if (!id) continue;                       // 對不出課的題目寧可不列，不要亂指
+    count.set(id, (count.get(id) || 0) + 1);
+  }
+  if (!count.size) return null;
+
+  // 錯一整輪的時候，列十二課等於沒給建議。只列錯最多的前五課。
+  const MAX_SHOWN = 5;
+  const ranked = [...count].sort((a, b) => b[1] - a[1] || a[0] - b[0]);
+  const shown = ranked.slice(0, MAX_SHOWN);
+
+  const box = node('div', 'review-to');
+  box.appendChild(node('div', 'review-to-label',
+    ranked.length > MAX_SHOWN ? `這一輪錯的分布在 ${ranked.length} 課，先看錯最多的這幾課`
+                              : '這一輪錯的，回這幾課複習'));
+  const list = node('div', 'review-to-list');
+  for (const [id, n] of shown) {
+    const L = getLesson(id);
+    if (!L) continue;
+    const b = node('button', 'review-to-item', `第 ${id} 課 ${L.title}　錯 ${n} 題`);
+    b.addEventListener('click', () => renderLesson(id, 'grammar'));
+    list.appendChild(b);
+  }
+  box.appendChild(list);
+  return box;
+}
+
 function renderPracticeCard(lessons) {
   const words = practiceWords(lessons);
   if (!words.length) return;                  // 一課都沒過，沒有題庫
@@ -1442,7 +1483,7 @@ function renderPracticeCard(lessons) {
 
 const PRACTICE_KINDS = {
   vocab:   { title: '單字練習', note: '只出單字題：漢字読み、表記、看中文想日文、看日文想中文。' },
-  grammar: { title: '文法練習', note: '只出文法題：助詞填空、排列組句、動詞活用。' },
+  grammar: { title: '文法練習', note: '只出文法題：句型辨識、助詞填空、排列組句、動詞活用。' },
   mixed:   { title: '自由練習', note: '單字與句型混著出，從學過的所有東西裡抽。' },
 };
 
@@ -1479,13 +1520,15 @@ function startPractice(kind, lessons) {
     questions,
     affectSchedule: false,            // 練習不動排程，複習才動
     onBack: renderHome,
-    onFinish(correctCount, total) {
+    onFinish(correctCount, total, missed) {
       const pct = Math.round((correctCount / total) * 100);
       setView(`${meta.title} · 完成`, renderHome);
       el.view.appendChild(node('div', 'result-pct', `${pct}%`));
       el.view.appendChild(node('div', 'result-detail', `答對 ${correctCount} / ${total} 題`));
       el.view.appendChild(node('p', 'result-msg',
         `這一輪有 ${weakCount} 題是你以前錯過的。剛才答錯的已經記下來，下一輪會排前面。`));
+      const back = reviewLessonsBlock(missed);
+      if (back) el.view.appendChild(back);
 
       const again = node('button', 'primary wide', '再練一輪');
       again.addEventListener('click', () => startPractice(kind, lessons));

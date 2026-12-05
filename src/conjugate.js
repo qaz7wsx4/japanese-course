@@ -168,3 +168,34 @@ export const FORM_LABEL = {
   te: 'て形', ta: 'た形', nai: 'ない形', dict: '辞書形', nakatta: '過去否定的普通形',
   tara: '〜たら（条件形）', pot: '可能形', vol: '意向形',
 };
+
+/**
+ * 同一個動詞「真的存在」的其他形，用來當選擇題的干擾項。
+ *
+ * wrongForms 生的是套錯規則的形（×食べりて、×書んで）——那些字串不存在。
+ * 在選擇題裡，不存在的選項等於免費的刪去法：學習者不必知道規則，
+ * 光看「這不像字」就能砍掉三個，然後以為自己會了。
+ *
+ * 真題的四個選項全是實際存在的形（食べる／食べ／食べた／食べて），
+ * 一個都刪不掉，只能靠「這個句型要配哪個形」來判斷。這裡照那個做。
+ *
+ * @param {object} v ます形與組別
+ * @param {string} form 正解的形（不會被選進來）
+ * @returns {string[]} 其他形的漢字寫法，已去重
+ */
+export function otherForms(v, form) {
+  const c = conjugate(v);
+  const pool = ['masu', 'stem', 'dict', 'te', 'ta', 'nai', 'tara', 'nakatta'];
+  const correct = form === 'stem' ? masuStem(v) : c[form]?.kanji;
+  return [...new Set(
+    pool
+      .filter((f) => f !== form)
+      .map((f) => (f === 'stem' ? masuStem(v) : c[f].kanji))
+      .filter((x) => x && x !== correct)
+  )];
+}
+
+/** ます形去掉「ます」：食べます → 食べ。真題很愛拿它當干擾項。 */
+export function masuStem(v) {
+  return (v.kanji || v.kana).slice(0, -2);
+}

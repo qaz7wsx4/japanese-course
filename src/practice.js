@@ -4,7 +4,7 @@
 
 import { analyze } from './tokenizer.js?v=DEV';
 import { vocabUpTo, wordForm, getVocab } from './curriculum.js?v=DEV';
-import { conjugate, wrongForms, GROUP_LABEL, FORM_LABEL } from './conjugate.js?v=DEV';
+import { conjugate, wrongForms, otherForms, masuStem, GROUP_LABEL, FORM_LABEL } from './conjugate.js?v=DEV';
 
 const CORE_PARTICLES = ['は', 'が', 'を', 'に', 'で', 'へ', 'と', 'の'];
 
@@ -122,36 +122,50 @@ export function buildGrammarPractice(lessons, tokenizer, skillStats, count = 25)
 
   // 先把所有可能的題目都生出來，再按弱點挑——不先生出來就沒辦法知道
   // 哪些文法點有題可出
-  const cands = [];
-  for (const L of lessons) {
-    cands.push(...particleQuestions(L, tokenizer, 4));
-    cands.push(...orderQuestions(L, tokenizer, 2));
-  }
+  // 分桶出題，比例照官方考卷：もんだい1（16題）幾乎整個大問在考「這個句型要配
+  // 哪個形」，純助詞題只有兩三題；もんだい2（5題）是排列。以前全部丟進同一個池子
+  // 隨機抽，結果句型題被助詞題和排列題稀釋成四題——練不到考最多的東西。
+  const buckets = {
+    pattern:  patternQuestions(lessons, pool, 30),
+    particle: lessons.flatMap((L) => particleQuestions(L, tokenizer, 3)),
+    order:    lessons.flatMap((L) => orderQuestions(L, tokenizer, 2)),
+    drill:    [],
+  };
   const verbs = pool.filter((v) => v.group);
   if (verbs.length >= 4) {
     for (const form of taughtForms) {
-      cands.push(...drillQuestions({ drill: form, grammar: [] }, pool, 6));
+      buckets.drill.push(...drillQuestions({ drill: form, grammar: [] }, pool, 6));
     }
     if (lessons.some((l) => l.drill === 'group')) {
-      cands.push(...drillQuestions({ drill: 'group', grammar: [] }, pool, 4));
+      buckets.drill.push(...drillQuestions({ drill: 'group', grammar: [] }, pool, 4));
     }
   }
+  const cands = Object.values(buckets).flat();
   if (!cands.length) return [];
 
   // 同一個文法點最多四題：に 錯很多次也不該讓整輪二十五題都是 に
   const MAX_PER_SKILL = 4;
-  const ranked = weaknessOrder(cands, (q) => q.skillId || q.type, skillStats);
+  // 配額（以 25 題為基準，再按實際題數等比縮放）。桶子不夠的，缺額讓別的桶補。
+  const QUOTA = { pattern: 0.52, order: 0.20, particle: 0.16, drill: 0.12 };
+
   const perSkill = new Map();
   const out = [];
-  for (const { item: q, wrong } of ranked) {
-    if (out.length >= count) break;
-    const k = q.skillId || q.type;
-    const n = perSkill.get(k) || 0;
-    if (n >= MAX_PER_SKILL) continue;
-    perSkill.set(k, n + 1);
-    q.weak = wrong > 0;
-    out.push(q);
+  const take = (list, limit) => {
+    for (const { item: q, wrong } of weaknessOrder(list, (x) => x.skillId || x.type, skillStats)) {
+      if (limit <= 0 || out.length >= count) break;
+      const k = q.skillId || q.type;
+      const n = perSkill.get(k) || 0;
+      if (n >= MAX_PER_SKILL) continue;
+      perSkill.set(k, n + 1);
+      q.weak = wrong > 0;
+      out.push(q);
+      limit--;
+    }
+  };
+  for (const [name, share] of Object.entries(QUOTA)) {
+    take(buckets[name], Math.round(count * share));
   }
+  take(cands.filter((q) => !out.includes(q)), count - out.length);   // 補滿
   return shuffle(out);
 }
 
@@ -200,6 +214,20 @@ export function buildPackQuiz(words, max = 20) {
  * 會生出「見えられます」「咲けます」這種機械上正確、意思上不通的形，
  * 那是課程用 lesson.drill 指定形態才能避開的，單字包沒有那個資訊。
  */
+// 活用題的干擾項：套錯規則的形 + 真的存在的別的形，兩種混著放。
+//
+// 只用 wrongForms 的話，三個干擾項都是不存在的字串（×食べって、×食べんで、
+// ×食べりて）。不知道規則的人光靠「這看起來不像字」就能砍到剩一個，
+// 答對了卻什麼都不會——那量到的是語感，不是規則。
+// 至少塞一個真的存在的形進去，刪去法就失效。
+function mixedDistractors(v, form) {
+  const masu = v.kanji || v.kana;
+  const rule = wrongForms(v, form).slice(0, 2);
+  // ます形本身不當選項：題目已經把它印在上面，沒有人會選「原封不動」
+  const real = sample(otherForms(v, form).filter((x) => x !== masu), Math.max(1, 3 - rule.length));
+  return [...new Set([...rule, ...real])].slice(0, 3);
+}
+
 function packDrillQuestions(words, want) {
   const SAFE_FORMS = ['te', 'ta', 'nai', 'dict'];
   // noForce 的動詞（開きます＝あきます／ひらきます）不出活用題：
@@ -210,7 +238,7 @@ function packDrillQuestions(words, want) {
   for (const [i, v] of sample(verbs, want).entries()) {
     const form = SAFE_FORMS[i % SAFE_FORMS.length];
     const correct = conjugate(v)[form].kanji;
-    const wrongs = wrongForms(v, form).slice(0, 3);
+    const wrongs = mixedDistractors(v, form);
     if (wrongs.length < 3) continue;
     const opts = shuffle([correct, ...wrongs]);
     out.push({
@@ -427,7 +455,7 @@ function drillQuestions(lesson, pool, want) {
     }
     const form = lesson.drill;
     const correct = conjugate(v)[form].kanji;
-    const wrongs = wrongForms(v, form).slice(0, 3);
+    const wrongs = mixedDistractors(v, form);
     if (wrongs.length < 3) continue;
     const opts = shuffle([correct, ...wrongs]);
     out.push({
@@ -500,4 +528,131 @@ function orderQuestions(lesson, tokenizer, want) {
     });
   }
   return out;
+}
+
+// ── 句型辨識：給句型，自己判斷要填哪個形 ──────────────────
+//
+// 這是官方もんだい1（文の文法1・文法形式の判断）的主要題型，
+// 也是這個 APP 以前完全沒有的題型。
+//
+// 活用題問「把 食べます 變成た形」——已經告訴你答案是哪個形，
+// 你只要會變。真題問「（　）ことが ありますか」——句型在那裡，
+// 你得自己推出它要配た形。會變形 ≠ 知道什麼時候用，要分開練。
+//
+// 干擾項一律用 otherForms：同一個動詞真的存在的其他形。
+// 用 wrongForms（×食べりて）的話三個選項都不是字，刪去法就能過關。
+const PATTERNS = [
+  { form: 'te',   tail: 'ください',       lesson: 12, label: '〜てください' },
+  { form: 'te',   tail: 'はいけません',   lesson: 13, label: '〜てはいけません' },
+  { form: 'te',   tail: 'もいいですか',   lesson: 13, label: '〜てもいいです' },
+  { form: 'te',   tail: 'もいいです',     lesson: 13, label: '〜てもいいです' },
+  { form: 'te',   tail: 'います',         lesson: 13, label: '〜ています' },
+  { form: 'te',   tail: 'いました',       lesson: 13, label: '〜ています' },
+  { form: 'te',   tail: 'いません',       lesson: 13, label: '〜ています' },
+  { form: 'te',   tail: 'しまいました',   lesson: 29, label: '〜てしまいます' },
+  { form: 'te',   tail: 'しまいます',     lesson: 29, label: '〜てしまいます' },
+  { form: 'te',   tail: 'おきます',       lesson: 29, label: '〜ておきます' },
+  { form: 'te',   tail: 'おきました',     lesson: 29, label: '〜ておきます' },
+  { form: 'te',   tail: 'みます',         lesson: 29, label: '〜てみます' },
+  { form: 'te',   tail: 'みました',       lesson: 29, label: '〜てみます' },
+  { form: 'te',   tail: 'あげます',       lesson: 30, label: '〜てあげます' },
+  { form: 'te',   tail: 'あげました',     lesson: 30, label: '〜てあげます' },
+  { form: 'te',   tail: 'もらいます',     lesson: 30, label: '〜てもらいます' },
+  { form: 'te',   tail: 'もらいました',   lesson: 30, label: '〜てもらいます' },
+  { form: 'te',   tail: 'くれます',       lesson: 30, label: '〜てくれます' },
+  { form: 'te',   tail: 'くれました',     lesson: 30, label: '〜てくれます' },
+  { form: 'ta',   tail: 'ことがありますか', lesson: 16, label: '〜たことがあります' },
+  { form: 'ta',   tail: 'ことがあります', lesson: 16, label: '〜たことがあります' },
+  { form: 'ta',   tail: 'ほうがいいです', lesson: 16, label: '〜たほうがいいです' },
+  { form: 'ta',   tail: 'り',             lesson: 16, label: '〜たり〜たりします' },
+  { form: 'ta',   tail: 'ら',             lesson: 28, label: '〜たら' },
+  { form: 'dict', tail: 'ことができますか', lesson: 15, label: '〜ことができます' },
+  { form: 'dict', tail: 'ことができます', lesson: 15, label: '〜ことができます' },
+  { form: 'dict', tail: 'ことです',       lesson: 15, label: '〜ことです' },
+  { form: 'dict', tail: '前に',           lesson: 15, label: '〜前に' },
+  { form: 'naide', tail: 'ください',      lesson: 14, label: '〜ないでください' },
+];
+
+/**
+ * 從已通過的課的例句裡，找出含有句型的句子，把動詞挖掉。
+ * 句子是現成的、已經審過讀音的，不自己造句——造出來的句子要重新audit。
+ *
+ * @param {object[]} lessons 已通過的課
+ * @param {object[]} pool 可用的動詞（含組別）
+ * @param {number} want 最多幾題
+ */
+function patternQuestions(lessons, pool, want) {
+  const maxLesson = Math.max(...lessons.map((l) => l.id), 1);
+  const usable = PATTERNS.filter((p) => p.lesson <= maxLesson);
+  // noForce 的動詞讀音是刻意不覆寫的，挖空後標假名會標錯
+  const verbs = pool.filter((v) => v.group && !v.noForce);
+  if (!usable.length || verbs.length < 2) return [];
+
+  const examples = shuffle(
+    lessons.flatMap((l) => l.grammar.flatMap((g) => g.examples)).filter((ex) => !ex.noQuiz)
+  );
+
+  const out = [];
+  const seen = new Set();
+  for (const ex of examples) {
+    if (out.length >= want) break;
+
+    // 一句話可能同時命中兩個句型（〜てもいいです 也含 〜てもいいですか 的前綴），
+    // 取「挖掉的字串最長」的那個，才不會把 ですか 的 か 留在空格外面。
+    let best = null;
+    for (const p of usable) {
+      for (const v of verbs) {
+        const f = p.form === 'stem' ? masuStem(v) : conjugate(v)[p.form]?.kanji;
+        if (!f) continue;
+        const at = ex.jp.indexOf(f + p.tail);
+        if (at < 0) continue;
+        if (!best || f.length + p.tail.length > best.span) {
+          best = { p, v, f, at, span: f.length + p.tail.length };
+        }
+      }
+    }
+    if (!best) continue;
+
+    const key = `${best.p.label}|${best.v.kanji || best.v.kana}`;
+    if (seen.has(key)) continue;          // 同一個句型配同一個動詞不出兩次
+    seen.add(key);
+
+    const wrongs = sample(otherForms(best.v, best.p.form), 3);
+    if (wrongs.length < 3) continue;
+    const choices = shuffle([best.f, ...wrongs]);
+
+    out.push({
+      type: 'pattern',
+      skillId: `pattern:${best.p.label}`,
+      lesson: best.p.lesson,
+      title: '這個句型要配哪個形？',
+      jp: ex.jp.slice(0, best.at) + '（　）' + ex.jp.slice(best.at + best.f.length),
+      zh: ex.zh,
+      choices,
+      answer: choices.indexOf(best.f),
+      choiceKind: 'kanji',
+      vocabId: null,
+    });
+  }
+  return out;
+}
+
+// ── 答錯之後去哪一課複習 ──────────────────────────────
+// 「你助詞常錯」沒有用，「去看第 25 課」才有用。
+// skillId 本來就帶著足夠的資訊，這裡只是把它翻成課號。
+const FORM_LESSON = { te: 12, nai: 14, dict: 15, ta: 16, nakatta: 21, pot: 26, vol: 27, tara: 28 };
+const PATTERN_LESSON = Object.fromEntries(PATTERNS.map((p) => [p.label, p.lesson]));
+
+/** @returns {number|null} 課號；對不出來就回 null，不要瞎猜一課叫人去看 */
+export function lessonForSkill(skillId) {
+  if (!skillId) return null;
+  const i = skillId.indexOf(':');
+  const kind = i < 0 ? skillId : skillId.slice(0, i);
+  const rest = i < 0 ? '' : skillId.slice(i + 1);
+  if (kind === 'group') return 11;
+  if (kind === 'particle') return 25;                       // 助詞總整理
+  if (kind === 'form') return FORM_LESSON[rest.split(':')[0]] ?? null;
+  if (kind === 'order') return Number(rest.replace(/^L/, '')) || null;
+  if (kind === 'pattern') return PATTERN_LESSON[rest] ?? null;
+  return null;
 }
