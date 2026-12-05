@@ -128,7 +128,8 @@ export function buildGrammarPractice(lessons, tokenizer, skillStats, count = 25)
   // 隨機抽，結果句型題被助詞題和排列題稀釋成四題——練不到考最多的東西。
   const buckets = {
     pattern:  [...patternQuestions(lessons, pool, 30),
-               ...adjConnectQuestions(lessons, pool, 8)],
+               ...adjConnectQuestions(lessons, pool, 8),
+               ...guraiQuestions(lessons, 3)],
     particle: lessons.flatMap((L) => particleQuestions(L, tokenizer, 3)),
     order:    lessons.flatMap((L) => orderQuestions(L, tokenizer, 2)),
     drill:    [],
@@ -577,6 +578,9 @@ const PATTERNS = [
   // patternQuestions 取「挖掉的字串最長」的那個，所以 もいいです 會贏過 も，
   // 「食べてもいいですか」不會被誤判成讓步的 〜ても。
   { form: 'te',   tail: 'も',             lesson: 13, label: '〜ても（就算…也）' },
+  // 副詞呼應：あまり・全然 後面一定是否定，這是前面的詞決定後面的形。
+  { form: 'masuNeg', tail: '', lead: 'あまり', lesson: 24, label: 'あまり〜ません' },
+  { form: 'masuNeg', tail: '', lead: '全然',   lesson: 24, label: '全然〜ません' },
 ];
 
 /**
@@ -612,6 +616,9 @@ function patternQuestions(lessons, pool, want) {
         if (!f) continue;
         const at = ex.jp.indexOf(f + p.tail);
         if (at < 0) continue;
+        // 有些句型的觸發詞在空格「前面」（あまり〜ません），不是後面。
+        // 這種題挖掉動詞之後，線索是前半句還留著的那個副詞。
+        if (p.lead && !ex.jp.slice(0, at).includes(p.lead)) continue;
         if (!best || f.length + p.tail.length > best.span) {
           best = { p, v, f, at, span: f.length + p.tail.length };
         }
@@ -661,6 +668,7 @@ export function lessonForSkill(skillId) {
   if (kind === 'order') return Number(rest.replace(/^L/, '')) || null;
   if (kind === 'pattern') return PATTERN_LESSON[rest] ?? null;
   if (kind === 'adjconnect') return 9;                       // 形容詞連接在第 9 課
+  if (kind === 'gurai') return 17;                           // ぐらい／ごろ 在第 17 課
   return null;
 }
 
@@ -719,6 +727,41 @@ function adjConnectQuestions(lessons, pool, want) {
       });
       break;
     }
+  }
+  return out;
+}
+
+// ── 量詞後面的「ぐらい」──────────────────────────────
+//
+// 只出「數量＋ぐらい」這個方向，不出「時刻＋ごろ」。
+// 理由：×三つごろ 絕對錯，但「七時ぐらい」在現代日語裡是通的——
+// 課本教「時刻用ごろ」，可是拿它當選擇題會把學習者對的答案判成錯。
+// 寧可少出一種題，不要教錯。
+const QUANTITY_END = /[一二三四五六七八九十百千つ本枚回人冊台個分円]$/;
+
+function guraiQuestions(lessons, want) {
+  const examples = shuffle(
+    lessons.flatMap((l) => l.grammar.flatMap((g) => g.examples)).filter((ex) => !ex.noQuiz)
+  );
+  const out = [];
+  for (const ex of examples) {
+    if (out.length >= want) break;
+    const at = ex.jp.indexOf('ぐらい');
+    if (at <= 0) continue;
+    if (!QUANTITY_END.test(ex.jp.slice(0, at))) continue;   // 前面不是量，跳過
+    const choices = shuffle(['ぐらい', 'ごろ', 'まで', 'など']);
+    out.push({
+      type: 'gurai',
+      skillId: 'gurai',
+      lesson: 17,
+      title: '填入正確的詞',
+      jp: ex.jp.slice(0, at) + '（　）' + ex.jp.slice(at + 3),
+      zh: ex.zh,
+      choices,
+      answer: choices.indexOf('ぐらい'),
+      choiceKind: 'text',
+      vocabId: null,
+    });
   }
   return out;
 }

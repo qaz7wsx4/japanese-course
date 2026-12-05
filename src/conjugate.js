@@ -61,7 +61,8 @@ function baseForms(base, kana, group, isKana) {
 /**
  * @param {{kanji: string|null, kana: string, group: number}} v
  * @returns {Record<string, {kanji: string, kana: string}>}
- *   masu / te / ta / nai / dict / naide / nakereba / nakute / nakatta / tari / tara / pot / vol
+ *   masu / te / ta / nai / dict / naide / nakereba / nakute / nakatta / tari / tara /
+ *   pot / vol / masuNeg / masuPast / masuPastNeg
  */
 export function conjugate(v) {
   const kanjiBase = v.kanji || v.kana;
@@ -83,6 +84,11 @@ export function conjugate(v) {
     nakatta:  pair(naiStem(k.nai) + 'なかった', naiStem(h.nai) + 'なかった'),
     tari:     pair(k.ta + 'り', h.ta + 'り'),
     tara:     pair(k.ta + 'ら', h.ta + 'ら'),       // 条件形：た形＋ら
+    // 丁寧形的過去與否定。考卷上大量出現（あまり降りませんでした），
+    // 以前這裡只有普通形，所以這些形既不能當正解也不能當干擾項。
+    masuNeg:     pair(kanjiBase.slice(0, -2) + 'ません',       v.kana.slice(0, -2) + 'ません'),
+    masuPast:    pair(kanjiBase.slice(0, -2) + 'ました',       v.kana.slice(0, -2) + 'ました'),
+    masuPastNeg: pair(kanjiBase.slice(0, -2) + 'ませんでした', v.kana.slice(0, -2) + 'ませんでした'),
     pot:      pair(k.pot, h.pot),                   // 可能形
     vol:      pair(k.vol, h.vol),                   // 意向形
   };
@@ -185,7 +191,8 @@ export const FORM_LABEL = {
  */
 export function otherForms(v, form) {
   const c = conjugate(v);
-  const pool = ['masu', 'stem', 'dict', 'te', 'ta', 'nai', 'tara', 'nakatta'];
+  const pool = ['masu', 'stem', 'dict', 'te', 'ta', 'nai', 'tara', 'nakatta',
+                'masuNeg', 'masuPast', 'masuPastNeg'];
   const correct = form === 'stem' ? masuStem(v) : c[form]?.kanji;
   return [...new Set(
     pool
