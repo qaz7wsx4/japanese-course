@@ -199,3 +199,31 @@ export function otherForms(v, form) {
 export function masuStem(v) {
   return (v.kanji || v.kana).slice(0, -2);
 }
+
+// ── 形容詞的變化 ──────────────────────────────────────
+// 動詞有 group，形容詞以前什麼標記都沒有，所以「安い → 安くて」這種題出不了。
+// 現在單字上有 adj: 'i' | 'na'。
+//
+// 真題考的是「（　）おいしい店」這種連接形，誘答是同一個形容詞的其他真實形
+// （安い／安かった／安く／安くて），全部存在，刪不掉。
+/**
+ * @param {{kanji: string|null, kana: string, adj: 'i'|'na'}} a
+ * @returns {Record<string, string>} 各形的漢字寫法
+ */
+export function conjugateAdj(a) {
+  const base = a.kanji || a.kana;
+  if (a.adj === 'na') {
+    return {
+      plain: base, attr: base + 'な', te: base + 'で',
+      past: base + 'でした', neg: base + 'じゃない', adv: base + 'に',
+    };
+  }
+  // いい／良い 整個不規則：よくて・よかった・よくない，沒有 ×いくて
+  const irregular = a.kana === 'いい' || a.kana === 'よい';
+  const stem = irregular ? (a.kanji ? a.kanji.slice(0, -1) : 'よ') : base.slice(0, -1);
+  return {
+    plain: base, attr: base, te: stem + 'くて',
+    past: stem + 'かった', neg: stem + 'くない',
+    pastNeg: stem + 'くなかった', adv: stem + 'く',
+  };
+}

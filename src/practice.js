@@ -4,7 +4,8 @@
 
 import { analyze } from './tokenizer.js?v=DEV';
 import { vocabUpTo, wordForm, getVocab } from './curriculum.js?v=DEV';
-import { conjugate, wrongForms, otherForms, masuStem, GROUP_LABEL, FORM_LABEL } from './conjugate.js?v=DEV';
+import { conjugate, conjugateAdj, wrongForms, otherForms, masuStem,
+         GROUP_LABEL, FORM_LABEL } from './conjugate.js?v=DEV';
 
 const CORE_PARTICLES = ['は', 'が', 'を', 'に', 'で', 'へ', 'と', 'の'];
 
@@ -126,7 +127,8 @@ export function buildGrammarPractice(lessons, tokenizer, skillStats, count = 25)
   // 哪個形」，純助詞題只有兩三題；もんだい2（5題）是排列。以前全部丟進同一個池子
   // 隨機抽，結果句型題被助詞題和排列題稀釋成四題——練不到考最多的東西。
   const buckets = {
-    pattern:  patternQuestions(lessons, pool, 30),
+    pattern:  [...patternQuestions(lessons, pool, 30),
+               ...adjConnectQuestions(lessons, pool, 8)],
     particle: lessons.flatMap((L) => particleQuestions(L, tokenizer, 3)),
     order:    lessons.flatMap((L) => orderQuestions(L, tokenizer, 2)),
     drill:    [],
@@ -571,6 +573,10 @@ const PATTERNS = [
   { form: 'dict', tail: 'ことです',       lesson: 15, label: '〜ことです' },
   { form: 'dict', tail: '前に',           lesson: 15, label: '〜前に' },
   { form: 'naide', tail: 'ください',      lesson: 14, label: '〜ないでください' },
+  // 〜ても 必須排在 〜てもいいです 旁邊：兩者前半一模一樣，靠 tail 長度分。
+  // patternQuestions 取「挖掉的字串最長」的那個，所以 もいいです 會贏過 も，
+  // 「食べてもいいですか」不會被誤判成讓步的 〜ても。
+  { form: 'te',   tail: 'も',             lesson: 13, label: '〜ても（就算…也）' },
 ];
 
 /**
@@ -654,5 +660,65 @@ export function lessonForSkill(skillId) {
   if (kind === 'form') return FORM_LESSON[rest.split(':')[0]] ?? null;
   if (kind === 'order') return Number(rest.replace(/^L/, '')) || null;
   if (kind === 'pattern') return PATTERN_LESSON[rest] ?? null;
+  if (kind === 'adjconnect') return 9;                       // 形容詞連接在第 9 課
   return null;
+}
+
+// ── 形容詞連接（〜くて／〜で）────────────────────────
+//
+// 官方もんだい1 會挖掉連接形：「（　）おいしい店」→ 安い／安くて／安かった／安。
+// 四個都是真的形，刪不掉，只能靠「後面還有一個形容詞，所以要用連接形」來判斷。
+//
+// 以前出不了這種題，因為單字上沒有「這是い形容詞還是な形容詞」的標記，
+// 而選 くて 還是 で 完全取決於那個標記。現在單字有 adj 欄位了。
+function adjConnectQuestions(lessons, pool, want) {
+  const adjs = pool.filter((a) => a.adj === 'i' || a.adj === 'na');
+  if (adjs.length < 2) return [];
+
+  const examples = shuffle(
+    lessons.flatMap((l) => l.grammar.flatMap((g) => g.examples)).filter((ex) => !ex.noQuiz)
+  );
+
+  const out = [];
+  const seen = new Set();
+  for (const ex of examples) {
+    if (out.length >= want) break;
+    for (const a of adjs) {
+      const forms = conjugateAdj(a);
+      const at = ex.jp.indexOf(forms.te);
+      if (at < 0) continue;
+      const after = ex.jp.slice(at + forms.te.length);
+      // 後面要還有東西，不然挖掉之後看不出它在連接什麼
+      if (after.length < 2) continue;
+      // な形容詞的連接形是「静かで」，但「静かです・静かでした・静かでしょう」
+      // 同樣以「静かで」開頭。不擋掉的話會把です拆成「で＋す」，
+      // 挖出「（　）す。」這種不是題目的東西，而且標的正解是錯的。
+      if (a.adj === 'na' && /^(す|し)/.test(after)) continue;
+
+      const key = a.kanji || a.kana;
+      if (seen.has(key)) continue;        // 同一個形容詞只出一次
+
+      const others = [forms.plain, forms.past, forms.neg, forms.adv, forms.attr]
+        .filter((x) => x && x !== forms.te);
+      const wrongs = sample([...new Set(others)], 3);
+      if (wrongs.length < 3) continue;
+      seen.add(key);
+      const choices = shuffle([forms.te, ...wrongs]);
+
+      out.push({
+        type: 'adj-connect',
+        skillId: `adjconnect:${a.adj}`,
+        lesson: 9,
+        title: '這裡要用哪個形？',
+        jp: ex.jp.slice(0, at) + '（\u3000）' + after,
+        zh: ex.zh,
+        choices,
+        answer: choices.indexOf(forms.te),
+        choiceKind: 'kanji',
+        vocabId: null,
+      });
+      break;
+    }
+  }
+  return out;
 }
