@@ -1379,6 +1379,7 @@ function skillLabel(id) {
   if (kind === 'group') return '動詞分類';
   if (kind === 'pattern') return `句型「${a}」`;
   if (kind === 'gurai') return '〜ぐらい（大約）';
+  if (kind === 'collocation') return '動詞的搭配（哪個動詞配哪個名詞）';
   if (kind === 'adjconnect') return a === 'na' ? 'な形容詞的連接（〜で）' : 'い形容詞的連接（〜くて）';
   return id;
 }

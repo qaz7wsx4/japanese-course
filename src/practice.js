@@ -129,7 +129,8 @@ export function buildGrammarPractice(lessons, tokenizer, skillStats, count = 25)
   const buckets = {
     pattern:  [...patternQuestions(lessons, pool, 30),
                ...adjConnectQuestions(lessons, pool, 8),
-               ...guraiQuestions(lessons, 3)],
+               ...guraiQuestions(lessons, 3),
+               ...collocationQuestions(lessons, 8)],
     particle: lessons.flatMap((L) => particleQuestions(L, tokenizer, 3)),
     order:    lessons.flatMap((L) => orderQuestions(L, tokenizer, 2)),
     drill:    [],
@@ -759,6 +760,71 @@ function guraiQuestions(lessons, want) {
       zh: ex.zh,
       choices,
       answer: choices.indexOf('ぐらい'),
+      choiceKind: 'text',
+      vocabId: null,
+    });
+  }
+  return out;
+}
+
+// 搭配題（文脈規定）。四個選項都是真的動詞、都是同一個形，差別只在「配不配這個
+// 名詞」——考卷常考，而課程只給了單字的中文解釋，從來沒說過哪個動詞吃哪個受詞。
+// あけます 和 つけます 中文都是「開」，靠中文永遠分不出來，只能靠搭配。
+// 句子手寫，不從例句生：要有上下文（開還是關）才分得出 つけて／けして。
+const COLLOCATIONS = [
+  { jp: 'ニュースが見たいですから、テレビを（　）ください。', zh: '我想看新聞，請把電視打開。',
+    a: 'つけて', d: ['けして', 'あけて', 'しめて'], lesson: 12 },
+  { jp: '部屋が暗いですね。電気を（　）ください。', zh: '房間好暗，請開燈。',
+    a: 'つけて', d: ['けして', 'あけて', 'しめて'], lesson: 12 },
+  { jp: 'もう寝ますから、電気を（　）ください。', zh: '要睡了，請把燈關掉。',
+    a: 'けして', d: ['つけて', 'あけて', 'しめて'], lesson: 12 },
+  { jp: '暑いですから、窓を（　）ください。', zh: '很熱，請把窗戶打開。',
+    a: 'あけて', d: ['しめて', 'つけて', 'けして'], lesson: 11 },
+  { jp: '寒いですから、ドアを（　）ください。', zh: '很冷，請把門關上。',
+    a: 'しめて', d: ['あけて', 'つけて', 'けして'], lesson: 11 },
+  { jp: '寒いですから、コートを（　）ください。', zh: '很冷，請穿上大衣。',
+    a: 'きて', d: ['はいて', 'かぶって', 'かけて'], lesson: 23 },
+  { jp: '靴を（　）、外に出ます。', zh: '穿上鞋，出門去。',
+    a: 'はいて', d: ['きて', 'かぶって', 'かけて'], lesson: 23 },
+  { jp: '暑いですから、帽子を（　）ください。', zh: '很熱，請戴上帽子。',
+    a: 'かぶって', d: ['きて', 'はいて', 'かけて'], lesson: 23 },
+  { jp: '眼鏡を（　）、本を読みます。', zh: '戴上眼鏡看書。',
+    a: 'かけて', d: ['きて', 'はいて', 'かぶって'], lesson: 23 },
+  { jp: '友達に電話を（　）ました。', zh: '打了電話給朋友。',
+    a: 'かけ', d: ['し', 'とり', 'つけ'], lesson: 23 },
+  { jp: '駅でバスに（　）ました。', zh: '在車站搭上了公車。',
+    a: 'のり', d: ['おり', 'はいり', 'あるき'], lesson: 16 },
+  { jp: '次の駅で電車を（　）ます。', zh: '下一站下電車。',
+    a: 'おり', d: ['のり', 'はいり', 'あるき'], lesson: 16 },
+  { jp: '朝、シャワーを（　）ます。', zh: '早上沖澡。',
+    a: 'あび', d: ['はいり', 'あらい', 'のみ'], lesson: 16 },
+  { jp: 'お風呂に（　）ます。', zh: '泡澡。',
+    a: 'はいり', d: ['あび', 'あらい', 'のり'], lesson: 16 },
+  { jp: 'ここで写真を（　）ください。', zh: '請在這裡拍張照。',
+    a: 'とって', d: ['して', 'かいて', 'つくって'], lesson: 13 },
+  { jp: '薬を（　）ました。', zh: '吃了藥。',
+    a: 'のみ', d: ['たべ', 'し', 'つかい'], lesson: 3 },
+];
+
+/**
+ * 搭配題：哪個動詞配這個名詞。
+ * @param {object[]} lessons 已通過的課——沒上到的課的搭配不該出現
+ */
+function collocationQuestions(lessons, want) {
+  const done = new Set(lessons.map((l) => l.id));
+  const out = [];
+  for (const c of shuffle(COLLOCATIONS.filter((c) => done.has(c.lesson)))) {
+    if (out.length >= want) break;
+    const choices = shuffle([c.a, ...c.d]);
+    out.push({
+      type: 'collocation',
+      skillId: 'collocation',
+      lesson: c.lesson,
+      title: '填入正確的動詞',
+      jp: c.jp,
+      zh: c.zh,
+      choices,
+      answer: choices.indexOf(c.a),
       choiceKind: 'text',
       vocabId: null,
     });
