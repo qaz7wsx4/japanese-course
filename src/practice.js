@@ -444,9 +444,22 @@ function listen2kana(v, pool) {
 // lesson.drill 指定要練哪個形態：group / te / nai / dict / ta。
 // 對象是到這一課為止所有標了組別的動詞，所以舊動詞也會回來練變化。
 // 干擾項由 wrongForms 產生——套錯規則的形態，是學習者真的會犯的錯。
+// 受身形只對「有人當動作者」的動詞成立。あります・います・わかります 這些
+// 硬變出來的 ×あられます 根本不是詞，所以受身活用題只從白名單抽。
+const PASSIVE_OK = new Set([
+  'よみます', 'かきます', 'つくります', 'たべます', 'のみます', 'みます', 'ききます',
+  'つかいます', 'おしえます', 'うります', 'とります', 'はこびます', 'おくります',
+  'よびます', 'ほめます', 'しかります', 'わらいます', 'ぬすみます', 'たのみます',
+  'ふみます', 'さそいます', 'ちゅういします', 'しょうたいします', 'あんないします',
+  'はつめいします', 'ゆにゅうします', 'ゆしゅつします', 'おこします', 'なきます',
+  'ふります', 'たてます', 'ひらきます', 'こわします', 'すてます',
+]);
+
 function drillQuestions(lesson, pool, want) {
   if (!lesson.drill) return [];
-  const verbs = pool.filter((v) => v.group);
+  const verbs = pool.filter(
+    (v) => v.group && (lesson.drill !== 'pass' || PASSIVE_OK.has(v.kana))
+  );
   const out = [];
   for (const v of sample(verbs, want)) {
     const shown = v.kanji || v.kana;
@@ -663,7 +676,7 @@ function patternQuestions(lessons, pool, want) {
 // 「你助詞常錯」沒有用，「去看第 25 課」才有用。
 // skillId 本來就帶著足夠的資訊，這裡只是把它翻成課號。
 const FORM_LESSON = { te: 12, nai: 14, dict: 15, ta: 16, nakatta: 21, pot: 26, vol: 27, tara: 28,
-                      ba: 34 };
+                      ba: 34, pass: 35 };
 const PATTERN_LESSON = Object.fromEntries(PATTERNS.map((p) => [p.label, p.lesson]));
 
 /** @returns {number|null} 課號；對不出來就回 null，不要瞎猜一課叫人去看 */

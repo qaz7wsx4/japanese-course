@@ -30,20 +30,24 @@ function baseForms(base, kana, group, isKana) {
       const s = base.slice(0, -3);
       // 可能形不規則：します → できます（不是 ×しられます）
       return { te: s + 'して', ta: s + 'した', nai: s + 'しない', dict: s + 'する',
-               pot: s + 'できます', vol: s + 'しよう', ba: s + 'すれば' };
+               pot: s + 'できます', vol: s + 'しよう', ba: s + 'すれば',
+               pass: s + 'されます' };               // します→されます（×しられます）
     }
     if (kana === 'きます') {                      // 来ます：假名不規則，漢字不變
       return isKana
         ? { te: 'きて', ta: 'きた', nai: 'こない', dict: 'くる', pot: 'こられます',
-            vol: 'こよう', ba: 'くれば' }
+            vol: 'こよう', ba: 'くれば', pass: 'こられます' }
         : { te: stem + 'て', ta: stem + 'た', nai: stem + 'ない', dict: stem + 'る',
-            pot: stem + 'られます', vol: stem + 'よう', ba: stem + 'れば' };
+            pot: stem + 'られます', vol: stem + 'よう', ba: stem + 'れば',
+            pass: stem + 'られます' };
     }
   }
 
   if (group === 2) {
+    // II 類的受身形和可能形長得一模一樣：食べられます 兩個意思都有
     return { te: stem + 'て', ta: stem + 'た', nai: stem + 'ない', dict: stem + 'る',
-             pot: stem + 'られます', vol: stem + 'よう', ba: stem + 'れば' };
+             pot: stem + 'られます', vol: stem + 'よう', ba: stem + 'れば',
+             pass: stem + 'られます' };
   }
 
   // I 類
@@ -57,7 +61,8 @@ function baseForms(base, kana, group, isKana) {
   if (kana === 'あります') nai = 'ない';           // あります 的否定是 ない，不是 あらない
   return { te, ta: teToTa(te), nai, dict: s + DICT[last],
            pot: s + POT[last] + 'ます', vol: s + VOL[last] + 'う',
-           ba: s + POT[last] + 'ば' };                 // 条件形：い段→え段＋ば
+           ba: s + POT[last] + 'ば',                   // 条件形：い段→え段＋ば
+           pass: s + NAI[last] + 'れます' };           // 受身形：い段→あ段＋れます
 }
 
 /**
@@ -94,6 +99,7 @@ export function conjugate(v) {
     pot:      pair(k.pot, h.pot),                   // 可能形
     vol:      pair(k.vol, h.vol),                   // 意向形
     ba:       pair(k.ba, h.ba),                     // 条件形（〜ば）
+    pass:     pair(k.pass, h.pass),                 // 受身形（被動）
   };
 }
 
@@ -169,6 +175,13 @@ export function wrongForms(v, form) {
             : isII  ? [stem + 'ば', dict + 'ば', stem + 'られば', stem + 'えば']
                     : [stem + 'れば', dict + 'ば', s + (NAI[last] || '') + 'ば'];
       break;
+    case 'pass':
+      // 典型錯法：I 類當成 II 類（×書きられます）或跟可能形搞混（×書けます）；
+      //           II 類漏掉ら（×食べれます）；III 類把 します 當規則動詞（×しられます）
+      cands = isIII ? [stem + 'られます', stem + 'れます', stem + 'あれます']
+            : isII  ? [stem + 'れます', stem + 'あれます', dict + 'られます']
+                    : [stem + 'られます', s + POT[last] + 'ます', stem + 'れます'];
+      break;
     case 'nakatta':
       cands = isIII ? [stem + 'らなかった', stem + 'りなかった', stem + 'かなかった', stem + 'わなかった']
             : isII  ? [stem + 'らなかった', stem + 'わなかった', stem + 'りなかった', stem + 'かなかった']
@@ -184,6 +197,7 @@ export const GROUP_LABEL = { 1: 'I 類', 2: 'II 類', 3: 'III 類' };
 export const FORM_LABEL = {
   te: 'て形', ta: 'た形', nai: 'ない形', dict: '辞書形', nakatta: '過去否定的普通形',
   tara: '〜たら（条件形）', pot: '可能形', vol: '意向形', ba: '〜ば（条件形）',
+  pass: '受身形（被動）',
 };
 
 /**
