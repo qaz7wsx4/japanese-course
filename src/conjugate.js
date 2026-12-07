@@ -31,15 +31,19 @@ function baseForms(base, kana, group, isKana) {
       // 可能形不規則：します → できます（不是 ×しられます）
       return { te: s + 'して', ta: s + 'した', nai: s + 'しない', dict: s + 'する',
                pot: s + 'できます', vol: s + 'しよう', ba: s + 'すれば',
-               pass: s + 'されます' };               // します→されます（×しられます）
+               pass: s + 'されます',                 // します→されます（×しられます）
+               caus: s + 'させます',                 // 使役：します→させます
+               causPass: s + 'させられます' };
     }
     if (kana === 'きます') {                      // 来ます：假名不規則，漢字不變
       return isKana
         ? { te: 'きて', ta: 'きた', nai: 'こない', dict: 'くる', pot: 'こられます',
-            vol: 'こよう', ba: 'くれば', pass: 'こられます' }
+            vol: 'こよう', ba: 'くれば', pass: 'こられます',
+            caus: 'こさせます', causPass: 'こさせられます' }
         : { te: stem + 'て', ta: stem + 'た', nai: stem + 'ない', dict: stem + 'る',
             pot: stem + 'られます', vol: stem + 'よう', ba: stem + 'れば',
-            pass: stem + 'られます' };
+            pass: stem + 'られます',
+            caus: stem + 'させます', causPass: stem + 'させられます' };
     }
   }
 
@@ -47,7 +51,8 @@ function baseForms(base, kana, group, isKana) {
     // II 類的受身形和可能形長得一模一樣：食べられます 兩個意思都有
     return { te: stem + 'て', ta: stem + 'た', nai: stem + 'ない', dict: stem + 'る',
              pot: stem + 'られます', vol: stem + 'よう', ba: stem + 'れば',
-             pass: stem + 'られます' };
+             pass: stem + 'られます',
+             caus: stem + 'させます', causPass: stem + 'させられます' };
   }
 
   // I 類
@@ -62,7 +67,11 @@ function baseForms(base, kana, group, isKana) {
   return { te, ta: teToTa(te), nai, dict: s + DICT[last],
            pot: s + POT[last] + 'ます', vol: s + VOL[last] + 'う',
            ba: s + POT[last] + 'ば',                   // 条件形：い段→え段＋ば
-           pass: s + NAI[last] + 'れます' };           // 受身形：い段→あ段＋れます
+           pass: s + NAI[last] + 'れます',             // 受身形：い段→あ段＋れます
+           caus: s + NAI[last] + 'せます',             // 使役形：い段→あ段＋せます
+           // 使役受身的 I 類口語縮約：×書かせられます → 書かされます
+           // （し 結尾的動詞不能縮：話させられます 不會變成 ×話さされます）
+           causPass: s + NAI[last] + (last === 'し' ? 'せられます' : 'されます') };
 }
 
 /**
@@ -100,6 +109,8 @@ export function conjugate(v) {
     vol:      pair(k.vol, h.vol),                   // 意向形
     ba:       pair(k.ba, h.ba),                     // 条件形（〜ば）
     pass:     pair(k.pass, h.pass),                 // 受身形（被動）
+    caus:     pair(k.caus, h.caus),                 // 使役形（叫某人做）
+    causPass: pair(k.causPass, h.causPass),         // 使役受身（被迫做）
   };
 }
 
@@ -182,6 +193,22 @@ export function wrongForms(v, form) {
             : isII  ? [stem + 'れます', stem + 'あれます', dict + 'られます']
                     : [stem + 'られます', s + POT[last] + 'ます', stem + 'れます'];
       break;
+    case 'caus':
+      // 典型錯法：I 類跟受身混（×書かれます）、當成 II 類（×書きさせます）；
+      //           II 類漏掉さ（×食べせます）；III 類 ×しさせます
+      cands = isIII ? [stem + 'させます', stem + 'せます', stem + 'られます']
+            : isII  ? [stem + 'せます', stem + 'あせます', dict + 'させます']
+                    : [stem + 'させます', s + NAI[last] + 'れます', stem + 'せます'];
+      break;
+    case 'causPass':
+      // 典型錯法：只變使役沒變受身、只變受身沒變使役、I 類該縮沒縮
+      cands = isIII ? [stem + 'させます', stem + 'されます', stem + 'させれます']
+            : isII  ? [stem + 'させます', stem + 'られます', stem + 'させれます']
+                    // ⚠️ 不能拿 書かせられます 當干擾項——那是沒縮約的正式形，
+                    //    和 書かされます 一樣對，出了會把對的判成錯
+                    : [s + NAI[last] + 'せます', s + NAI[last] + 'れます',
+                       stem + 'させられます'];
+      break;
     case 'nakatta':
       cands = isIII ? [stem + 'らなかった', stem + 'りなかった', stem + 'かなかった', stem + 'わなかった']
             : isII  ? [stem + 'らなかった', stem + 'わなかった', stem + 'りなかった', stem + 'かなかった']
@@ -197,7 +224,7 @@ export const GROUP_LABEL = { 1: 'I 類', 2: 'II 類', 3: 'III 類' };
 export const FORM_LABEL = {
   te: 'て形', ta: 'た形', nai: 'ない形', dict: '辞書形', nakatta: '過去否定的普通形',
   tara: '〜たら（条件形）', pot: '可能形', vol: '意向形', ba: '〜ば（条件形）',
-  pass: '受身形（被動）',
+  pass: '受身形（被動）', caus: '使役形（叫人做）', causPass: '使役受身形（被迫做）',
 };
 
 /**

@@ -138,8 +138,11 @@ export function buildGrammarPractice(lessons, tokenizer, skillStats, count = 25)
   };
   const verbs = pool.filter((v) => v.group);
   if (verbs.length >= 4) {
+    // 活用形已經累積到十二種，平均分配的話最新最難的（ば・受身・使役）
+    // 一輪抽不到一題——而那正是現在該練的。照課號加權：新學的多給候選。
     for (const form of taughtForms) {
-      buckets.drill.push(...drillQuestions({ drill: form, grammar: [] }, pool, 6));
+      const fresh = (FORM_LESSON[form] ?? 0) >= maxLesson - 2;
+      buckets.drill.push(...drillQuestions({ drill: form, grammar: [] }, pool, fresh ? 12 : 4));
     }
     if (lessons.some((l) => l.drill === 'group')) {
       buckets.drill.push(...drillQuestions({ drill: 'group', grammar: [] }, pool, 4));
@@ -151,7 +154,7 @@ export function buildGrammarPractice(lessons, tokenizer, skillStats, count = 25)
   // 同一個文法點最多四題：に 錯很多次也不該讓整輪二十五題都是 に
   const MAX_PER_SKILL = 4;
   // 配額（以 25 題為基準，再按實際題數等比縮放）。桶子不夠的，缺額讓別的桶補。
-  const QUOTA = { pattern: 0.52, order: 0.20, particle: 0.16, drill: 0.12 };
+  const QUOTA = { pattern: 0.52, order: 0.20, particle: 0.12, drill: 0.16 };
 
   const perSkill = new Map();
   const out = [];
@@ -455,10 +458,26 @@ const PASSIVE_OK = new Set([
   'ふります', 'たてます', 'ひらきます', 'こわします', 'すてます',
 ]);
 
+// 使役形要「做得了主的動作」。×あらせます、×わからせます 不是人話，
+// 所以跟受身一樣走白名單。可以被叫去做的自動詞（行く・休む・立つ）也算。
+const CAUSATIVE_OK = new Set([
+  'よみます', 'かきます', 'つくります', 'たべます', 'のみます', 'みます', 'ききます',
+  'つかいます', 'おしえます', 'うります', 'とります', 'はこびます', 'おくります',
+  'よびます', 'たのみます', 'さそいます', 'しらべます', 'すてます', 'たてます',
+  'いきます', 'きます', 'かえります', 'やすみます', 'たちます', 'すわります',
+  'まちます', 'はたらきます', 'あるきます', 'およぎます', 'あそびます', 'ならいます',
+  'なきます', 'わらいます', 'べんきょうします', 'そうじします', 'ざんぎょうします',
+  'しゅっちょうします', 'せんたくします', 'あんないします', 'てつだいます',
+]);
+
+const DRILL_WHITELIST = { pass: PASSIVE_OK, caus: CAUSATIVE_OK };
+
 function drillQuestions(lesson, pool, want) {
   if (!lesson.drill) return [];
+  const allow = DRILL_WHITELIST[lesson.drill];
+  // noForce 的動詞不出活用題：題目只印漢字，「降ります」看不出是 ふる 還是 おりる
   const verbs = pool.filter(
-    (v) => v.group && (lesson.drill !== 'pass' || PASSIVE_OK.has(v.kana))
+    (v) => v.group && !v.noForce && (!allow || allow.has(v.kana))
   );
   const out = [];
   for (const v of sample(verbs, want)) {
@@ -676,7 +695,7 @@ function patternQuestions(lessons, pool, want) {
 // 「你助詞常錯」沒有用，「去看第 25 課」才有用。
 // skillId 本來就帶著足夠的資訊，這裡只是把它翻成課號。
 const FORM_LESSON = { te: 12, nai: 14, dict: 15, ta: 16, nakatta: 21, pot: 26, vol: 27, tara: 28,
-                      ba: 34, pass: 35 };
+                      ba: 34, pass: 35, caus: 36, causPass: 36 };
 const PATTERN_LESSON = Object.fromEntries(PATTERNS.map((p) => [p.label, p.lesson]));
 
 /** @returns {number|null} 課號；對不出來就回 null，不要瞎猜一課叫人去看 */
