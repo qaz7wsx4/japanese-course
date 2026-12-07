@@ -30,19 +30,20 @@ function baseForms(base, kana, group, isKana) {
       const s = base.slice(0, -3);
       // 可能形不規則：します → できます（不是 ×しられます）
       return { te: s + 'して', ta: s + 'した', nai: s + 'しない', dict: s + 'する',
-               pot: s + 'できます', vol: s + 'しよう' };
+               pot: s + 'できます', vol: s + 'しよう', ba: s + 'すれば' };
     }
     if (kana === 'きます') {                      // 来ます：假名不規則，漢字不變
       return isKana
-        ? { te: 'きて', ta: 'きた', nai: 'こない', dict: 'くる', pot: 'こられます', vol: 'こよう' }
+        ? { te: 'きて', ta: 'きた', nai: 'こない', dict: 'くる', pot: 'こられます',
+            vol: 'こよう', ba: 'くれば' }
         : { te: stem + 'て', ta: stem + 'た', nai: stem + 'ない', dict: stem + 'る',
-            pot: stem + 'られます', vol: stem + 'よう' };
+            pot: stem + 'られます', vol: stem + 'よう', ba: stem + 'れば' };
     }
   }
 
   if (group === 2) {
     return { te: stem + 'て', ta: stem + 'た', nai: stem + 'ない', dict: stem + 'る',
-             pot: stem + 'られます', vol: stem + 'よう' };
+             pot: stem + 'られます', vol: stem + 'よう', ba: stem + 'れば' };
   }
 
   // I 類
@@ -55,7 +56,8 @@ function baseForms(base, kana, group, isKana) {
   let nai = s + NAI[last] + 'ない';
   if (kana === 'あります') nai = 'ない';           // あります 的否定是 ない，不是 あらない
   return { te, ta: teToTa(te), nai, dict: s + DICT[last],
-           pot: s + POT[last] + 'ます', vol: s + VOL[last] + 'う' };
+           pot: s + POT[last] + 'ます', vol: s + VOL[last] + 'う',
+           ba: s + POT[last] + 'ば' };                 // 条件形：い段→え段＋ば
 }
 
 /**
@@ -91,6 +93,7 @@ export function conjugate(v) {
     masuPastNeg: pair(kanjiBase.slice(0, -2) + 'ませんでした', v.kana.slice(0, -2) + 'ませんでした'),
     pot:      pair(k.pot, h.pot),                   // 可能形
     vol:      pair(k.vol, h.vol),                   // 意向形
+    ba:       pair(k.ba, h.ba),                     // 条件形（〜ば）
   };
 }
 
@@ -103,6 +106,7 @@ export function wrongForms(v, form) {
   const base = v.kanji || v.kana;
   const stem = base.slice(0, -2);
   const s = stem.slice(0, -1);
+  const last = stem.slice(-1);
   const c = conjugate(v);
   const correct = c[form].kanji;
   const dict = c.dict.kanji;        // 「辞書形＋よう／れます」是很常見的錯法
@@ -158,6 +162,13 @@ export function wrongForms(v, form) {
             : isII  ? [dict + 'よう', stem + 'おう', stem + 'ろう', stem + 'とう']
                     : [stem + 'よう', dict + 'よう', s + 'おう', s + 'とう', s + 'もう'];
       break;
+    case 'ba':
+      // 典型錯法：I 類套成 II 類（×書きれば）、辞書形直接加ば（×書くば）、
+      //           II 類漏掉れ（×食べば）、III 類把 します 當規則動詞（×しれば）
+      cands = isIII ? [stem + 'れば', dict + 'ば', stem + 'ば', stem + 'られば']
+            : isII  ? [stem + 'ば', dict + 'ば', stem + 'られば', stem + 'えば']
+                    : [stem + 'れば', dict + 'ば', s + (NAI[last] || '') + 'ば'];
+      break;
     case 'nakatta':
       cands = isIII ? [stem + 'らなかった', stem + 'りなかった', stem + 'かなかった', stem + 'わなかった']
             : isII  ? [stem + 'らなかった', stem + 'わなかった', stem + 'りなかった', stem + 'かなかった']
@@ -172,7 +183,7 @@ export function wrongForms(v, form) {
 export const GROUP_LABEL = { 1: 'I 類', 2: 'II 類', 3: 'III 類' };
 export const FORM_LABEL = {
   te: 'て形', ta: 'た形', nai: 'ない形', dict: '辞書形', nakatta: '過去否定的普通形',
-  tara: '〜たら（条件形）', pot: '可能形', vol: '意向形',
+  tara: '〜たら（条件形）', pot: '可能形', vol: '意向形', ba: '〜ば（条件形）',
 };
 
 /**

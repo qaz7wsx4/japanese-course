@@ -130,7 +130,8 @@ export function buildGrammarPractice(lessons, tokenizer, skillStats, count = 25)
     pattern:  [...patternQuestions(lessons, pool, 30),
                ...adjConnectQuestions(lessons, pool, 8),
                ...guraiQuestions(lessons, 3),
-               ...collocationQuestions(lessons, 8)],
+               ...collocationQuestions(lessons, 8),
+               ...transitivityQuestions(lessons, 6)],
     particle: lessons.flatMap((L) => particleQuestions(L, tokenizer, 3)),
     order:    lessons.flatMap((L) => orderQuestions(L, tokenizer, 2)),
     drill:    [],
@@ -546,6 +547,13 @@ function orderQuestions(lesson, tokenizer, want) {
 // 干擾項一律用 otherForms：同一個動詞真的存在的其他形。
 // 用 wrongForms（×食べりて）的話三個選項都不是字，刪去法就能過關。
 const PATTERNS = [
+  { form: 'dict', tail: 'んです',       lesson: 32, label: '〜んです' },
+  { form: 'ta',   tail: 'んです',       lesson: 32, label: '〜んです' },
+  { form: 'nai',  tail: 'んです',       lesson: 32, label: '〜んです' },
+  { form: 'dict', tail: 'んですか',     lesson: 32, label: '〜んです' },
+  { form: 'nai',  tail: 'んですか',     lesson: 32, label: '〜んです' },
+  { form: 'nakereba', tail: 'なりません', lesson: 34, label: '〜なければなりません' },
+  { form: 'ba',   tail: '、',           lesson: 34, label: '〜ば（条件形）' },
   { form: 'te',   tail: 'ください',       lesson: 12, label: '〜てください' },
   { form: 'te',   tail: 'はいけません',   lesson: 13, label: '〜てはいけません' },
   { form: 'te',   tail: 'もいいですか',   lesson: 13, label: '〜てもいいです' },
@@ -654,7 +662,8 @@ function patternQuestions(lessons, pool, want) {
 // ── 答錯之後去哪一課複習 ──────────────────────────────
 // 「你助詞常錯」沒有用，「去看第 25 課」才有用。
 // skillId 本來就帶著足夠的資訊，這裡只是把它翻成課號。
-const FORM_LESSON = { te: 12, nai: 14, dict: 15, ta: 16, nakatta: 21, pot: 26, vol: 27, tara: 28 };
+const FORM_LESSON = { te: 12, nai: 14, dict: 15, ta: 16, nakatta: 21, pot: 26, vol: 27, tara: 28,
+                      ba: 34 };
 const PATTERN_LESSON = Object.fromEntries(PATTERNS.map((p) => [p.label, p.lesson]));
 
 /** @returns {number|null} 課號；對不出來就回 null，不要瞎猜一課叫人去看 */
@@ -825,6 +834,52 @@ function collocationQuestions(lessons, want) {
       zh: c.zh,
       choices,
       answer: choices.indexOf(c.a),
+      choiceKind: 'text',
+      vocabId: null,
+    });
+  }
+  return out;
+}
+
+// 自動詞・他動詞。考卷最愛考的一題：給你助詞，叫你選動詞。
+// ドアが（　）→ 只能選自動詞；ドアを（　）→ 只能選他動詞。
+// 干擾項全部取「另一邊」的動詞——所以刪去法在這裡剛好就是要教的規則本身。
+const TR_PAIRS = [
+  { n: 'ドア',     i: '閉まりました',   t: '閉めました',     zi: '門關上了。',       zt: '我把門關上了。' },
+  { n: '窓',       i: '汚れました',     t: '汚しました',     zi: '窗戶髒了。',       zt: '我把窗戶弄髒了。' },
+  { n: '電気',     i: '消えました',     t: '消しました',     zi: '燈滅了。',         zt: '我把燈關了。' },
+  { n: '車',       i: '止まりました',   t: '止めました',     zi: '車停下來了。',     zt: '我把車停下來了。' },
+  { n: '人',       i: '集まりました',   t: '集めました',     zi: '人聚集起來了。',   zt: '我把人召集起來了。' },
+  { n: '財布',     i: '見つかりました', t: '見つけました',   zi: '錢包找到了。',     zt: '我找到了錢包。' },
+  { n: '荷物',     i: '落ちました',     t: '落としました',   zi: '行李掉了。',       zt: '我把行李弄掉了。' },
+  { n: 'パソコン', i: '壊れました',     t: '壊しました',     zi: '電腦壞了。',       zt: '我把電腦弄壞了。' },
+  { n: 'お金',     i: '残りました',     t: '残しました',     zi: '錢剩下來了。',     zt: '我把錢留下來了。' },
+];
+
+/**
+ * 自他動詞題：助詞決定要選哪一邊。
+ * が→自動詞、を→他動詞。干擾項一律取相反那一類，三個都真的是詞、
+ * 三個都真的不能用——答對只能靠規則，猜不到。
+ */
+function transitivityQuestions(lessons, want) {
+  if (!lessons.some((l) => l.id >= 33)) return [];      // 還沒上到第 33 課
+  const out = [];
+  for (const p of shuffle(TR_PAIRS)) {
+    if (out.length >= want) break;
+    const intr = Math.random() < 0.5;                   // 這題考 が 還是 を
+    const others = shuffle(TR_PAIRS.filter((x) => x.n !== p.n)).slice(0, 2);
+    const correct = intr ? p.i : p.t;
+    const wrong = [intr ? p.t : p.i, ...others.map((x) => (intr ? x.t : x.i))];
+    const choices = shuffle([correct, ...wrong]);
+    out.push({
+      type: 'transitivity',
+      skillId: 'transitivity',
+      lesson: 33,
+      title: intr ? '助詞是 が——該用自動詞還是他動詞' : '助詞是 を——該用自動詞還是他動詞',
+      jp: p.n + (intr ? 'が' : 'を') + '（　）。',
+      zh: intr ? p.zi : p.zt,
+      choices,
+      answer: choices.indexOf(correct),
       choiceKind: 'text',
       vocabId: null,
     });
